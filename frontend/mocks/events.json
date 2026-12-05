@@ -1,0 +1,23 @@
+{
+  "match_id": 1001,
+  "events": [
+    {
+      "event_id": "demo-1001-1",
+      "seq": 1,
+      "type": "KICKOFF",
+      "minute": 0,
+      "score": "0-0",
+      "ts": "2026-12-05T18:00:00Z"
+    },
+    {
+      "event_id": "demo-1001-2",
+      "seq": 2,
+      "type": "GOAL",
+      "minute": 12,
+      "score": "1-0",
+      "team": "home",
+      "player": "Demo Player",
+      "ts": "2026-12-05T18:12:00Z"
+    }
+  ]
+}

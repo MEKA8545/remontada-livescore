@@ -1,0 +1,11 @@
+{
+  "events_received": 120,
+  "events_applied": 110,
+  "events_duplicate": 5,
+  "events_stale": 5,
+  "events_rejected": 0,
+  "events_per_sec": 12,
+  "requests": 20,
+  "matches": 2,
+  "uptime_sec": 10
+}

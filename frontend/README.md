@@ -1,0 +1,2 @@
+# Module E — HTML/CSS/JavaScript
+Use an HTTP static server, not file://. Build a reusable API wrapper using fetch and a selectable mock mode with mocks/*.json. Real requests use the unchanged /api/v1 paths. Coordinate same-origin serving or CORS with Module A/D; no React or npm dependency is required. The placeholder index is not the finished interface. Poll with cancellation/no overlapping requests; periodically refresh the full timeline to handle late events.

@@ -1,0 +1,47 @@
+{
+  "total": 2,
+  "limit": 50,
+  "offset": 0,
+  "matches": [
+    {
+      "match_id": 1001,
+      "home_team": "North FC",
+      "away_team": "South FC",
+      "score": "2-1",
+      "minute": 78,
+      "status": "LIVE",
+      "start_time": "2026-12-05T18:00:00Z",
+      "cards": {
+        "home": {
+          "yellow": 2,
+          "red": 0
+        },
+        "away": {
+          "yellow": 1,
+          "red": 0
+        }
+      },
+      "updated_at": "2026-12-05T19:18:00Z"
+    },
+    {
+      "match_id": 1002,
+      "home_team": "East FC",
+      "away_team": "West FC",
+      "score": "0-0",
+      "minute": 0,
+      "status": "SCHEDULED",
+      "start_time": "2026-12-05T21:00:00Z",
+      "cards": {
+        "home": {
+          "yellow": 0,
+          "red": 0
+        },
+        "away": {
+          "yellow": 0,
+          "red": 0
+        }
+      },
+      "updated_at": "2026-12-05T17:00:00Z"
+    }
+  ]
+}
