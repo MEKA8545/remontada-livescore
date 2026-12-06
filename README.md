@@ -21,13 +21,14 @@ For the static frontend starter, from repository root run `python -m http.server
 Copy .env.example to .env for future Compose use; the Go starter reads exported environment variables, not .env automatically. Kafka/Redis/PostgreSQL/Compose are assigned work, not yet runnable here.
 
 ## Start here
+- [Official project description](docs/365-scores-description.md)
 - [Architecture and file ownership](docs/architecture.md)
 - [API contract checklist](docs/api-contract.md)
 - [Team workflow](docs/team-workflow.md)
 - [Official testing scripts status](scripts/README.md)
 - [Issues](https://github.com/MEKA8545/remontada-livescore/issues)
 
-The course description is the source of truth. Keep the original course handout and official scripts private until redistribution is permitted. The public documentation here is a project-specific implementation checklist.
+The official project description is the source of truth. The API contract checklist is a project-specific implementation aid. Keep official testing scripts private until redistribution is permitted.
 
 ## Delivery
 All five team members implement, test and review real changes. Use one issue per module initially, assigned before work; split into smaller tracked tasks as needed to satisfy course rules. PR titles: `name_#issue_number`. No artificial commits. Integrate a single-match end-to-end flow early; do not wait until final week.
