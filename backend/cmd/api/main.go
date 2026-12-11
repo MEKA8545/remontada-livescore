@@ -5,18 +5,44 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/MEKA8545/remontada-livescore/backend/internal/config"
-	"github.com/MEKA8545/remontada-livescore/backend/internal/server"
+	// Adjust this import path to match your project
+	"github.com/MEKA8545/remontada-livescore/backend/internal/handlers"
 )
 
 func main() {
-	cfg := config.Load()
-	// Module A wires real handlers here as their owners implement them.
-	s := &http.Server{
-		Addr: cfg.AppAddr,
-		Handler: server.NewRouter(server.Handlers{}),
-		ReadHeaderTimeout: 5*time.Second,
+	// 1. Initialize the Mocks
+	repo := handlers.NewMockRepository()
+	cache := handlers.NewMockCache()
+	kafka := handlers.NewMockKafka()
+
+	// 2. Initialize the Handler with the mocks
+	h := &handlers.Handler{
+		repo:      repo,
+		cache:     cache,
+		publisher: kafka,
 	}
-	log.Printf("Remontada API scaffold listening on %s", cfg.AppAddr)
+
+	// 3. Setup the Router and Wire the 9 Routes
+	mux := http.NewServeMux() // Or use chi.NewRouter() if you installed chi
+
+	// Assuming you are using standard net/http for now:
+	mux.HandleFunc("POST /api/v1/matches", h.CreateMatch)
+	mux.HandleFunc("GET /api/v1/matches", h.ListMatches)
+	mux.HandleFunc("GET /api/v1/matches/{match_id}", h.GetMatch)
+	mux.HandleFunc("GET /api/v1/matches/{match_id}/score", h.GetLiveScore)
+	mux.HandleFunc("GET /api/v1/matches/{match_id}/events", h.GetMatchEvents)
+	mux.HandleFunc("POST /api/v1/events", h.IngestEvent)
+	mux.HandleFunc("POST /api/v1/events/batch", h.IngestBatch)
+	mux.HandleFunc("GET /api/v1/health", h.HealthCheck)
+	mux.HandleFunc("GET /api/v1/stats", h.GetStats)
+
+	// 4. Start the server
+	s := &http.Server{
+		Addr:              ":8080", // or cfg.AppAddr
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	log.Println("Remontada API listening on :8080 using MOCKS")
 	log.Fatal(s.ListenAndServe())
 }
