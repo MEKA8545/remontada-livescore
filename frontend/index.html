@@ -1,14 +1,151 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Remontada LiveScore</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Remontada LiveScore</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/app.js" defer></script>
 </head>
 <body>
 <main>
-<h1>Remontada LiveScore</h1>
-<p>Frontend starter only. Module E will implement the live matches, details, admin and analytics pages.</p>
+    <div class="top-bar">
+        <div>
+            <h1>Remontada LiveScore</h1>
+            <p>Real-Time IoT Football Match & Event Streaming Platform</p>
+        </div>
+        <button id="modeToggleBtn" class="mode-badge" title="Click to switch between Mock and Real API">
+            MODE: MOCK DATA
+        </button>
+    </div>
+
+    <header class="header">
+        <nav class="navbar">
+            <a href="#" class="nav-link active" data-tab="matchesSection">Matches</a>
+            <a href="#" class="nav-link" data-tab="adminSection">Admin</a>
+            <a href="#" class="nav-link" data-tab="analyticsSection">Analytics</a>
+        </nav>
+    </header>
+
+    <!-- Matches Page -->
+    <section id="matchesSection" class="tab-section">
+        <div class="section-header">
+            <div>
+                <h2>Football Matches</h2>
+                <p>Follow your favorite matches in real time.</p>
+            </div>
+            <span class="live-indicator">● AUTO-REFRESH (5s)</span>
+        </div>
+
+        <div class="filters">
+            <button class="filter-btn active" data-filter="all">All</button>
+            <button class="filter-btn" data-filter="live">Live</button>
+            <button class="filter-btn" data-filter="scheduled">Scheduled</button>
+            <button class="filter-btn" data-filter="finished">Finished</button>
+        </div>
+
+        <div id="matchesList"></div>
+        <div id="paginationControls" class="pagination"></div>
+    </section>
+
+    <!-- Admin Page -->
+    <section id="adminSection" class="tab-section hidden">
+        <div class="section-header">
+            <div>
+                <h2>Admin Control Panel</h2>
+                <p>Create matches and publish real-time events to Kafka.</p>
+            </div>
+        </div>
+
+        <div class="admin-grid">
+            <form id="createMatchForm" class="admin-card">
+                <h3>Create New Match</h3>
+                <label>Home Team</label>
+                <input type="text" id="homeTeamInput" placeholder="e.g. North FC" required>
+
+                <label>Away Team</label>
+                <input type="text" id="awayTeamInput" placeholder="e.g. South FC" required>
+
+                <label>Start Time (UTC)</label>
+                <input type="datetime-local" id="startTimeInput" required>
+
+                <button type="submit" class="gold-btn">Create Match</button>
+            </form>
+
+            <form id="sendEventForm" class="admin-card">
+                <h3>Publish Match Event</h3>
+                <label>Match ID</label>
+                <input type="number" id="eventMatchId" placeholder="e.g. 1001" required>
+
+                <label>Event Type</label>
+                <select id="eventType">
+                    <option value="KICKOFF">KICKOFF</option>
+                    <option value="GOAL">GOAL</option>
+                    <option value="YELLOW_CARD">YELLOW_CARD</option>
+                    <option value="RED_CARD">RED_CARD</option>
+                    <option value="HALF_TIME">HALF_TIME</option>
+                    <option value="FULL_TIME">FULL_TIME</option>
+                </select>
+
+                <div class="form-row">
+                    <div>
+                        <label>Minute</label>
+                        <input type="number" id="eventMinute" min="0" max="120" value="15" required>
+                    </div>
+                    <div>
+                        <label>Sequence (seq)</label>
+                        <input type="number" id="eventSeq" min="1" value="3" required>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label>Team</label>
+                        <select id="eventTeam">
+                            <option value="home">Home</option>
+                            <option value="away">Away</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label>Player Name</label>
+                        <input type="text" id="eventPlayer" placeholder="Optional">
+                    </div>
+                </div>
+
+                <button type="submit" class="gold-btn">Send Event</button>
+            </form>
+        </div>
+
+        <div id="adminFeedback" class="feedback-box hidden"></div>
+    </section>
+
+    <!-- Analytics Page -->
+    <section id="analyticsSection" class="tab-section hidden">
+        <div class="section-header">
+            <div>
+                <h2>System Analytics & Health</h2>
+                <p>Pipeline throughput and Kafka consumer metrics.</p>
+            </div>
+            <span id="healthBadge" class="health-badge">● HEALTH: MOCK / SIMULATED</span>
+        </div>
+
+        <div id="statsWarning" class="warning-banner">
+            ⚠️ Note: You are viewing <strong>Mock Statistics</strong> from <code>mocks/stats.json</code>, not live backend metrics.
+        </div>
+
+        <div id="statsGrid" class="stats-grid"></div>
+    </section>
+
+    <!-- Match Details Modal -->
+    <div id="matchModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="modalTitle">Match Details</h3>
+                <button id="closeModalBtn" class="close-btn">&times;</button>
+            </div>
+            <div id="modalBody"></div>
+        </div>
+    </div>
 </main>
 </body>
 </html>
