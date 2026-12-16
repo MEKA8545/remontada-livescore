@@ -18,15 +18,15 @@ func (f readerFunc) GetMatch(ctx context.Context, id int64) (models.MatchState, 
 	return f(ctx, id)
 }
 
-type fakeCache struct {
+type fakeScoreCache struct {
 	get     readerFunc
 	restore func(context.Context, models.MatchState) error
 }
 
-func (f fakeCache) GetMatch(ctx context.Context, id int64) (models.MatchState, error) {
+func (f fakeScoreCache) GetMatch(ctx context.Context, id int64) (models.MatchState, error) {
 	return f.get(ctx, id)
 }
-func (f fakeCache) RestoreMatch(ctx context.Context, m models.MatchState) error {
+func (f fakeScoreCache) RestoreMatch(ctx context.Context, m models.MatchState) error {
 	return f.restore(ctx, m)
 }
 func state(score string) models.MatchState {
@@ -42,7 +42,7 @@ func request(t *testing.T, c ScoreCache, d ScoreReader, path string, code int) *
 	return w
 }
 func TestScoreHitAndWireShape(t *testing.T) {
-	c := fakeCache{get: func(context.Context, int64) (models.MatchState, error) { return state("2-1"), nil }}
+	c := fakeScoreCache{get: func(context.Context, int64) (models.MatchState, error) { return state("2-1"), nil }}
 	db := readerFunc(func(context.Context, int64) (models.MatchState, error) {
 		t.Fatal("DB called on hit")
 		return models.MatchState{}, nil
@@ -59,7 +59,7 @@ func TestScoreHitAndWireShape(t *testing.T) {
 func TestScoreMissAndConcurrentUpdate(t *testing.T) {
 	loaded := false
 	dbCalls := 0
-	c := fakeCache{get: func(context.Context, int64) (models.MatchState, error) {
+	c := fakeScoreCache{get: func(context.Context, int64) (models.MatchState, error) {
 		if !loaded {
 			return models.MatchState{}, contracts.ErrNotFound
 		}
@@ -79,7 +79,7 @@ func TestScoreMissAndConcurrentUpdate(t *testing.T) {
 	}
 }
 func TestScoreErrors(t *testing.T) {
-	miss := fakeCache{get: func(context.Context, int64) (models.MatchState, error) {
+	miss := fakeScoreCache{get: func(context.Context, int64) (models.MatchState, error) {
 		return models.MatchState{}, contracts.ErrNotFound
 	}}
 	db := readerFunc(func(context.Context, int64) (models.MatchState, error) {
@@ -87,7 +87,7 @@ func TestScoreErrors(t *testing.T) {
 	})
 	request(t, miss, db, "/api/v1/matches/1001/score", 404)
 	request(t, miss, db, "/api/v1/matches/no/score", 400)
-	bad := fakeCache{get: func(context.Context, int64) (models.MatchState, error) {
+	bad := fakeScoreCache{get: func(context.Context, int64) (models.MatchState, error) {
 		return models.MatchState{}, errors.New("network down")
 	}}
 	request(t, bad, db, "/api/v1/matches/1001/score", 503)

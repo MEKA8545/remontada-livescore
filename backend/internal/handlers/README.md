@@ -1,2 +1,9 @@
-# HTTP handlers
-A: matches.go, timeline.go, stats.go. B: events.go. C: score.go. D: health.go. Each owner adds tests and exposes handlers for Module A to wire. Use server.WriteJSON/WriteError. Avoid an import cycle: server registers injected http.Handler values and does not import handlers.
+# API Handlers & Setup (Issue #2)
+
+This package contains the HTTP handlers for the Live Score API, wired to work with mocks for independent development.
+
+## 🚀 How to Run the Mock Server
+To start the API locally using the `MockRepository` and `MockCache` (no database or Kafka required):
+```bash
+cd backend
+go run cmd/api/main.go
