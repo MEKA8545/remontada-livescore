@@ -12,9 +12,9 @@ import (
 )
 
 type fakeTimeline struct {
-	events map[int64][]models.TimelineEvent
-	err    error
-	calls  int
+	events       map[int64][]models.TimelineEvent
+	err          error
+	calls        int
 	lastAfterSeq int64
 	lastLimit    int
 }
@@ -67,7 +67,7 @@ func TestTimelineExistingMatchEmptyReturns200EmptyArray(t *testing.T) {
 		t.Fatalf("got %d, want 200", w.Code)
 	}
 	var resp models.TimelineResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if resp.MatchID != 1001 || resp.Events == nil || len(resp.Events) != 0 {
 		t.Fatalf("unexpected body: %+v", resp)
 	}
@@ -93,7 +93,7 @@ func TestTimelineOrdersBySeqAndExcludesScoreUpdate(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 	var resp models.TimelineResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if len(resp.Events) != 3 {
 		t.Fatalf("expected 3 events (SCORE_UPDATE stripped), got %d: %+v", len(resp.Events), resp.Events)
 	}
@@ -120,7 +120,7 @@ func TestTimelineUnknownMatchReturns404(t *testing.T) {
 		t.Fatalf("got %d, want 404", w.Code)
 	}
 	var er models.ErrorResponse
-	decodeJSON(t, w.Body.Bytes(), &er)
+	decodeTestJSON(t, w.Body.Bytes(), &er)
 	if er.Code != "MATCH_NOT_FOUND" {
 		t.Fatalf("code: got %q", er.Code)
 	}
@@ -144,7 +144,7 @@ func TestTimelineAfterSeqCursor(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 	var resp models.TimelineResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if len(resp.Events) != 2 {
 		t.Fatalf("expected 2 events after seq 1, got %d", len(resp.Events))
 	}

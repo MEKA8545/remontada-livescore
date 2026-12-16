@@ -155,7 +155,7 @@ func newTestHandlers() (*Handlers, *fakeRepo, *fakeCache) {
 	return h, repo, cache
 }
 
-func decodeJSON(t *testing.T, body []byte, v any) {
+func decodeTestJSON(t *testing.T, body []byte, v any) {
 	t.Helper()
 	if err := json.Unmarshal(body, v); err != nil {
 		t.Fatalf("unmarshal %q: %v", string(body), err)
@@ -177,7 +177,7 @@ func TestCreateMatchValid(t *testing.T) {
 	}
 
 	var resp models.CreateMatchResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if resp.Status != "created" || resp.MatchID != 1001 {
 		t.Fatalf("unexpected body: %+v", resp)
 	}
@@ -202,7 +202,7 @@ func TestCreateMatchDuplicateReturns409(t *testing.T) {
 				t.Fatalf("duplicate: got %d, want 409", w.Code)
 			}
 			var er models.ErrorResponse
-			decodeJSON(t, w.Body.Bytes(), &er)
+			decodeTestJSON(t, w.Body.Bytes(), &er)
 			if er.Code != "MATCH_ALREADY_EXISTS" {
 				t.Fatalf("code: got %q", er.Code)
 			}
@@ -220,7 +220,7 @@ func TestCreateMatchInvalidJSON(t *testing.T) {
 		t.Fatalf("got %d, want 400", w.Code)
 	}
 	var er models.ErrorResponse
-	decodeJSON(t, w.Body.Bytes(), &er)
+	decodeTestJSON(t, w.Body.Bytes(), &er)
 	if er.Code != "INVALID_JSON" {
 		t.Fatalf("code: got %q", er.Code)
 	}
@@ -248,7 +248,7 @@ func TestCreateMatchValidationErrors(t *testing.T) {
 				t.Fatalf("got %d, want 400", w.Code)
 			}
 			var er models.ErrorResponse
-			decodeJSON(t, w.Body.Bytes(), &er)
+			decodeTestJSON(t, w.Body.Bytes(), &er)
 			if er.Code != "VALIDATION_ERROR" {
 				t.Fatalf("code: got %q", er.Code)
 			}
@@ -282,7 +282,7 @@ func TestListMatchesEmptyReturnsEmptyArray(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 	var resp models.MatchListResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if resp.Matches == nil {
 		t.Fatal("expected [] not null")
 	}
@@ -312,7 +312,7 @@ func TestListMatchesFallsBackWhenCacheEmpty(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 	var resp models.MatchListResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if len(resp.Matches) != 2 {
 		t.Fatalf("expected fallback to repo (2 matches), got %d", len(resp.Matches))
 	}
@@ -338,7 +338,7 @@ func TestListMatchesUsesCacheWhenNonEmpty(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 	var resp models.MatchListResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if len(resp.Matches) != 1 || resp.Matches[0].MatchID != 1001 {
 		t.Fatalf("expected cache result, got %+v", resp.Matches)
 	}
@@ -404,7 +404,7 @@ func TestGetMatchCacheHit(t *testing.T) {
 		MatchView: models.MatchView{
 			ScoreView: models.ScoreView{MatchID: 1001, HomeTeam: "A", AwayTeam: "B", Score: "2-1", Minute: 78, Status: models.Live},
 		},
-		LastSeq: 42,
+		LastSeq:   42,
 		StatusSeq: 3,
 	})
 
@@ -422,7 +422,7 @@ func TestGetMatchCacheHit(t *testing.T) {
 		t.Fatalf("response leaked internal fields: %s", bodyStr)
 	}
 	var mv models.MatchView
-	decodeJSON(t, w.Body.Bytes(), &mv)
+	decodeTestJSON(t, w.Body.Bytes(), &mv)
 	if mv.MatchID != 1001 || mv.Score != "2-1" {
 		t.Fatalf("unexpected body: %+v", mv)
 	}
@@ -458,7 +458,7 @@ func TestGetMatchUnknownReturns404(t *testing.T) {
 		t.Fatalf("got %d, want 404", w.Code)
 	}
 	var er models.ErrorResponse
-	decodeJSON(t, w.Body.Bytes(), &er)
+	decodeTestJSON(t, w.Body.Bytes(), &er)
 	if er.Code != "MATCH_NOT_FOUND" {
 		t.Fatalf("code: got %q", er.Code)
 	}

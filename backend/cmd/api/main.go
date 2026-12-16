@@ -12,6 +12,7 @@ import (
 	"github.com/MEKA8545/remontada-livescore/backend/internal/contracts"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/database"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/handlers"
+	"github.com/MEKA8545/remontada-livescore/backend/internal/kafka"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/metrics"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/models"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/server"
@@ -71,6 +72,13 @@ func main() {
 	defer rdb.Close()
 	redisStore := cache.New(rdb)
 	metricsService := metrics.New(metrics.NewRedisBackend(rdb))
+	producer, err := kafka.NewProducer(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer producer.Close()
+	// PostgreSQL allocates event sequence numbers.
+	eventsAPI := handlers.NewEventHandler(producer, db, db)
 
 	api := handlers.New(handlers.Dependencies{
 		Repository: db,
@@ -85,13 +93,14 @@ func main() {
 		GetMatch:    http.HandlerFunc(api.GetMatch),
 		GetScore:    handlers.NewScoreHandler(redisStore, db),
 		GetTimeline: http.HandlerFunc(api.GetTimeline),
+		IngestEvent: http.HandlerFunc(eventsAPI.IngestEvent),
+		IngestBatch: http.HandlerFunc(eventsAPI.IngestBatch),
 		Stats:       http.HandlerFunc(api.GetStats),
 		Health: handlers.NewHealthHandler(map[string]contracts.HealthChecker{
 			"postgres": db,
 			"redis":    redisStore,
 			"kafka":    handlers.KafkaChecker(cfg.KafkaBrokers),
 		}),
-		// IngestEvent and IngestBatch will be supplied by Issue #3.
 	})
 
 	s := &http.Server{

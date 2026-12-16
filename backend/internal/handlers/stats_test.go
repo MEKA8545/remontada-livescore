@@ -46,7 +46,7 @@ func TestGetStatsReturnsSnapshot(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 	var resp models.StatsResponse
-	decodeJSON(t, w.Body.Bytes(), &resp)
+	decodeTestJSON(t, w.Body.Bytes(), &resp)
 	if resp != fm.snapshot {
 		t.Fatalf("snapshot mismatch: got %+v, want %+v", resp, fm.snapshot)
 	}
