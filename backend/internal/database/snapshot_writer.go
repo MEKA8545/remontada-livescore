@@ -48,6 +48,12 @@ func merge(a, b models.MatchState) models.MatchState {
 	}
 	if b.StatusSeq > a.StatusSeq {
 		out.Status, out.StatusSeq = b.Status, b.StatusSeq
+		out.FinishedAt = b.FinishedAt
+	} else if b.StatusSeq == a.StatusSeq && out.Status == models.Finished && out.FinishedAt.IsZero() {
+		out.FinishedAt = b.FinishedAt
+	}
+	if out.Status != models.Finished {
+		out.FinishedAt = time.Time{}
 	}
 	out.Cards.Home.Yellow = max(a.Cards.Home.Yellow, b.Cards.Home.Yellow)
 	out.Cards.Home.Red = max(a.Cards.Home.Red, b.Cards.Home.Red)

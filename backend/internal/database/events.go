@@ -44,6 +44,12 @@ func (s *Store) SaveSnapshot(ctx context.Context, m models.MatchState) error {
 		updated = t
 	}
 
+	var finishedAt *time.Time
+	if !m.FinishedAt.IsZero() {
+		finished := m.FinishedAt.UTC()
+		finishedAt = &finished
+	}
+
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE matches SET
 			score       = CASE WHEN $2::bigint > last_seq THEN $3 ELSE score END,
@@ -51,7 +57,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, m models.MatchState) error {
 			last_seq    = GREATEST(last_seq, $2::bigint),
 			status      = CASE WHEN $5::bigint > status_seq THEN $6 ELSE status END,
 			finished_at = CASE
-				WHEN $5::bigint > status_seq AND $6::text = 'FINISHED' THEN COALESCE(finished_at, now())
+				WHEN $5::bigint > status_seq AND $6::text = 'FINISHED' THEN COALESCE($12::timestamptz, finished_at, now())
 				WHEN $5::bigint > status_seq THEN NULL
 				ELSE finished_at END,
 			status_seq  = GREATEST(status_seq, $5::bigint),
@@ -62,7 +68,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, m models.MatchState) error {
 			updated_at  = GREATEST(updated_at, $11::timestamptz)
 		WHERE match_id = $1`,
 		m.MatchID, m.LastSeq, m.Score, m.Minute, m.StatusSeq, string(m.Status),
-		m.Cards.Home.Yellow, m.Cards.Home.Red, m.Cards.Away.Yellow, m.Cards.Away.Red, updated)
+		m.Cards.Home.Yellow, m.Cards.Home.Red, m.Cards.Away.Yellow, m.Cards.Away.Red, updated, finishedAt)
 	if err != nil {
 		return wrap(err)
 	}
@@ -127,15 +133,12 @@ func (s *Store) LoadRecovery(ctx context.Context, id int64) (Recovery, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var finished *time.Time
 	r.State, err = scanMatch(tx.QueryRow(ctx,
-		`SELECT `+matchColumns+`, finished_at FROM matches WHERE match_id = $1`, id), &finished)
+		`SELECT `+matchColumns+` FROM matches WHERE match_id = $1`, id))
 	if err != nil {
 		return r, err
 	}
-	if finished != nil {
-		r.FinishedAt = finished.UTC()
-	}
+	r.FinishedAt = r.State.FinishedAt
 	rows, err := tx.Query(ctx, `SELECT `+eventColumns+` FROM match_events
 		WHERE match_id = $1 ORDER BY seq, event_id`, id)
 	if err != nil {
