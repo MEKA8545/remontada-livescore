@@ -3,9 +3,11 @@ package kafka
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MEKA8545/remontada-livescore/backend/internal/contracts"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/models"
@@ -19,10 +21,23 @@ type KafkaReader interface {
 	Close() error
 }
 
+// SnapshotWriter buffers match states and persists them periodically.
+type SnapshotWriter interface {
+	Add(state models.MatchState)
+	Flush(ctx context.Context) error
+}
+
+type fetchResult struct {
+	message kafkago.Message
+	err     error
+}
+
 type Consumer struct {
-	reader     KafkaReader
-	processor  contracts.EventProcessor
-	repository contracts.EventRepository
+	reader         KafkaReader
+	processor      contracts.EventProcessor
+	repository     contracts.EventRepository
+	snapshotWriter SnapshotWriter
+	flushInterval  time.Duration
 }
 
 func NewConsumer(
@@ -32,7 +47,6 @@ func NewConsumer(
 	processor contracts.EventProcessor,
 	repository contracts.EventRepository,
 ) (*Consumer, error) {
-
 	if strings.TrimSpace(brokers) == "" {
 		return nil, fmt.Errorf("Kafka brokers are required")
 	}
@@ -58,7 +72,6 @@ func NewConsumer(
 
 	for _, address := range addresses {
 		address = strings.TrimSpace(address)
-
 		if address != "" {
 			cleanAddresses = append(cleanAddresses, address)
 		}
@@ -87,14 +100,37 @@ func NewConsumerWithReader(
 	repository contracts.EventRepository,
 ) *Consumer {
 	return &Consumer{
-		reader:     reader,
-		processor:  processor,
-		repository: repository,
+		reader:        reader,
+		processor:     processor,
+		repository:    repository,
+		flushInterval: time.Second,
 	}
 }
 
+// SetSnapshotWriter injects the snapshot writer.
+// Call this before Run.
+func (c *Consumer) SetSnapshotWriter(writer SnapshotWriter) {
+	if c == nil {
+		return
+	}
+
+	c.snapshotWriter = writer
+}
+
+// SetFlushInterval changes the periodic snapshot flush interval.
+// Call this before Run.
+func (c *Consumer) SetFlushInterval(interval time.Duration) {
+	if c == nil || interval <= 0 {
+		return
+	}
+
+	c.flushInterval = interval
+}
+
 // Run continuously reads and processes Kafka messages.
-// A message is committed only after processing and persistence succeed.
+//
+// When a SnapshotWriter is configured, messages are committed only
+// after their buffered snapshots have been flushed successfully.
 func (c *Consumer) Run(ctx context.Context) error {
 	if c == nil || c.reader == nil {
 		return fmt.Errorf("Kafka reader is required")
@@ -108,6 +144,124 @@ func (c *Consumer) Run(ctx context.Context) error {
 		return fmt.Errorf("event repository is required")
 	}
 
+	if ctx == nil {
+		return fmt.Errorf("context is required")
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	if c.snapshotWriter == nil {
+		return c.runWithoutSnapshotWriter(runCtx)
+	}
+
+	interval := c.flushInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	pendingMessages := make([]kafkago.Message, 0)
+	fetchChannel := make(chan fetchResult, 1)
+
+	// Only one fetch is active at a time.
+	startFetch := func() {
+		go func() {
+			message, err := c.fetchWithRetry(runCtx)
+
+			select {
+			case fetchChannel <- fetchResult{
+				message: message,
+				err:     err,
+			}:
+			case <-runCtx.Done():
+			}
+		}()
+	}
+
+	startFetch()
+
+	for {
+		select {
+		case <-runCtx.Done():
+			cancel()
+
+			if len(pendingMessages) > 0 {
+				if err := c.flushPendingOnShutdown(pendingMessages); err != nil {
+					return fmt.Errorf(
+						"flush pending snapshots during shutdown: %w",
+						err,
+					)
+				}
+			}
+
+			return runCtx.Err()
+
+		case result := <-fetchChannel:
+			if result.err != nil {
+				return result.err
+			}
+
+			if err := c.processWithRetry(runCtx, result.message); err != nil {
+				return err
+			}
+
+			pendingMessages = append(
+				pendingMessages,
+				result.message,
+			)
+
+			startFetch()
+
+		case <-ticker.C:
+			if len(pendingMessages) == 0 {
+				continue
+			}
+
+			if err := c.flushAndCommit(runCtx, pendingMessages); err != nil {
+				// If cancellation happened during flush/commit,
+				// make one final bounded attempt to persist and commit.
+				if runCtx.Err() != nil {
+					if shutdownErr := c.flushPendingOnShutdown(pendingMessages); shutdownErr != nil {
+						return fmt.Errorf(
+							"flush pending snapshots during shutdown: %w",
+							shutdownErr,
+						)
+					}
+
+					return runCtx.Err()
+				}
+
+				return err
+			}
+
+			pendingMessages = pendingMessages[:0]
+		}
+	}
+}
+
+// flushPendingOnShutdown gives pending snapshots a final bounded flush.
+func (c *Consumer) flushPendingOnShutdown(
+	messages []kafkago.Message,
+) error {
+	if len(messages) == 0 {
+		return nil
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
+	defer cancel()
+
+	return c.flushAndCommit(shutdownCtx, messages)
+}
+
+// runWithoutSnapshotWriter preserves the direct repository behavior.
+// Each event snapshot is saved before its Kafka message is committed.
+func (c *Consumer) runWithoutSnapshotWriter(ctx context.Context) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -118,18 +272,46 @@ func (c *Consumer) Run(ctx context.Context) error {
 			return err
 		}
 
-		// Keep retrying this message until processing succeeds.
 		if err := c.processWithRetry(ctx, message); err != nil {
 			return err
 		}
 
-		// Do not commit before successful processing and persistence.
 		if err := c.commitWithRetry(ctx, message); err != nil {
-			return err
+			return fmt.Errorf("commit Kafka message: %w", err)
 		}
 	}
 }
 
+// flushAndCommit never commits messages before a successful snapshot flush.
+func (c *Consumer) flushAndCommit(
+	ctx context.Context,
+	messages []kafkago.Message,
+) error {
+	if len(messages) == 0 {
+		return nil
+	}
+
+	if c.snapshotWriter == nil {
+		return fmt.Errorf("snapshot writer is required")
+	}
+
+	if c.reader == nil {
+		return fmt.Errorf("Kafka reader is required")
+	}
+
+	if err := c.snapshotWriter.Flush(ctx); err != nil {
+		return fmt.Errorf("flush snapshots: %w", err)
+	}
+
+	if err := c.commitBatchWithRetry(ctx, messages); err != nil {
+		return fmt.Errorf("commit Kafka messages: %w", err)
+	}
+
+	return nil
+}
+
+// fetchWithRetry retries Kafka fetch errors until the context is cancelled.
+// Fetch errors are treated as potentially temporary broker/network failures.
 func (c *Consumer) fetchWithRetry(
 	ctx context.Context,
 ) (kafkago.Message, error) {
@@ -153,6 +335,9 @@ func (c *Consumer) fetchWithRetry(
 	}
 }
 
+// processWithRetry retries only errors explicitly marked as unavailable.
+// Permanent validation/processing errors are returned without committing
+// the Kafka message.
 func (c *Consumer) processWithRetry(
 	ctx context.Context,
 	message kafkago.Message,
@@ -169,7 +354,15 @@ func (c *Consumer) processWithRetry(
 			return ctx.Err()
 		}
 
-		// Do not commit a message that failed processing.
+		if errors.Is(err, context.Canceled) ||
+			errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+
+		if !errors.Is(err, contracts.ErrUnavailable) {
+			return err
+		}
+
 		if err := waitForRetry(ctx, delay); err != nil {
 			return err
 		}
@@ -178,28 +371,34 @@ func (c *Consumer) processWithRetry(
 	}
 }
 
+// Kafka commit failures are returned immediately.
+// The message remains uncommitted and Kafka can deliver it again.
 func (c *Consumer) commitWithRetry(
 	ctx context.Context,
 	message kafkago.Message,
 ) error {
-	delay := time.Second
-
-	for {
-		err := c.reader.CommitMessages(ctx, message)
-		if err == nil {
-			return nil
-		}
-
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		if err := waitForRetry(ctx, delay); err != nil {
-			return err
-		}
-
-		delay = nextRetryDelay(delay)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+
+	return c.reader.CommitMessages(ctx, message)
+}
+
+// Kafka commit failures are returned immediately.
+// We do not retry an unknown commit error indefinitely.
+func (c *Consumer) commitBatchWithRetry(
+	ctx context.Context,
+	messages []kafkago.Message,
+) error {
+	if len(messages) == 0 {
+		return nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	return c.reader.CommitMessages(ctx, messages...)
 }
 
 func nextRetryDelay(current time.Duration) time.Duration {
@@ -224,42 +423,123 @@ func waitForRetry(
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+
 	case <-timer.C:
 		return nil
 	}
 }
 
-func (c *Consumer) processMessage(
-	ctx context.Context,
-	message kafkago.Message,
-) error {
-	var event models.Event
-
-	if err := json.Unmarshal(message.Value, &event); err != nil {
-		return fmt.Errorf("decode event: %w", err)
-	}
-
+// normalizeEvent validates the Kafka event and converts it to the
+// normalized representation expected by the processor.
+func normalizeEvent(event models.Event) (models.NormalizedEvent, error) {
 	if event.MatchID <= 0 {
-		return fmt.Errorf("invalid match_id")
+		return models.NormalizedEvent{}, fmt.Errorf("invalid match_id")
 	}
 
-	if event.Seq == nil {
-		return fmt.Errorf("event sequence is missing")
+	// Sequence allocation belongs to the ingestion/producer path.
+	// The consumer must receive an already assigned positive sequence.
+	if event.Seq == nil || *event.Seq <= 0 {
+		return models.NormalizedEvent{}, fmt.Errorf(
+			"invalid or missing event sequence",
+		)
 	}
 
-	if event.Minute == nil {
-		return fmt.Errorf("event minute is missing")
+	if event.Minute == nil || *event.Minute < 0 || *event.Minute > 150 {
+		return models.NormalizedEvent{}, fmt.Errorf(
+			"invalid or missing event minute",
+		)
 	}
 
 	if event.Type == "" {
 		event.Type = models.ScoreUpdate
 	}
 
-	if event.TS == "" {
-		return fmt.Errorf("event timestamp is missing")
+	switch event.Type {
+	case models.Kickoff,
+		models.Goal,
+		models.YellowCard,
+		models.RedCard,
+		models.HalfTimeEvent,
+		models.SecondHalf,
+		models.FullTime,
+		models.ScoreUpdate:
+		// Supported event type.
+	default:
+		return models.NormalizedEvent{}, fmt.Errorf(
+			"unsupported event type: %q",
+			event.Type,
+		)
 	}
 
-	normalized := models.NormalizedEvent{
+	if utf8.RuneCountInString(string(event.Type)) > 16 {
+		return models.NormalizedEvent{}, fmt.Errorf("event type exceeds 16 characters")
+	}
+
+	if strings.TrimSpace(event.Score) == "" {
+		return models.NormalizedEvent{}, fmt.Errorf("event score is required")
+	}
+
+	if utf8.RuneCountInString(event.Score) > 9 {
+		return models.NormalizedEvent{}, fmt.Errorf("event score exceeds 9 characters")
+	}
+
+	if utf8.RuneCountInString(event.EventID) > 64 {
+		return models.NormalizedEvent{}, fmt.Errorf("event_id exceeds 64 characters")
+	}
+
+	if utf8.RuneCountInString(event.Team) > 80 {
+		return models.NormalizedEvent{}, fmt.Errorf("team exceeds 80 characters")
+	}
+
+	if utf8.RuneCountInString(event.Player) > 80 {
+		return models.NormalizedEvent{}, fmt.Errorf("player exceeds 80 characters")
+	}
+
+	if utf8.RuneCountInString(event.Reason) > 24 {
+		return models.NormalizedEvent{}, fmt.Errorf("reason exceeds 24 characters")
+	}
+
+	switch event.Type {
+	case models.Goal, models.YellowCard, models.RedCard:
+		if strings.TrimSpace(event.Team) == "" {
+			return models.NormalizedEvent{}, fmt.Errorf(
+				"team is required for %s",
+				event.Type,
+			)
+		}
+
+		if strings.TrimSpace(event.Player) == "" {
+			return models.NormalizedEvent{}, fmt.Errorf(
+				"player is required for %s",
+				event.Type,
+			)
+		}
+	}
+
+	if event.Type == models.RedCard && event.Reason != "" {
+		if event.Reason != "STRAIGHT_RED" &&
+			event.Reason != "SECOND_YELLOW" {
+			return models.NormalizedEvent{}, fmt.Errorf(
+				"invalid red card reason: %q",
+				event.Reason,
+			)
+		}
+	}
+
+	// The ingestion service normally supplies the timestamp.
+	// Generate one here as a safe fallback for older Kafka messages.
+	if strings.TrimSpace(event.TS) == "" {
+		event.TS = time.Now().UTC().Format(time.RFC3339Nano)
+	} else {
+		if _, err := time.Parse(time.RFC3339Nano, event.TS); err != nil {
+			return models.NormalizedEvent{}, fmt.Errorf(
+				"invalid event timestamp: %w",
+				err,
+			)
+		}
+	}
+
+	return models.NormalizedEvent{
 		MatchID: event.MatchID,
 		Type:    event.Type,
 		Score:   event.Score,
@@ -270,6 +550,38 @@ func (c *Consumer) processMessage(
 		Player:  event.Player,
 		Reason:  event.Reason,
 		TS:      event.TS,
+	}, nil
+}
+
+func (c *Consumer) processMessage(
+	ctx context.Context,
+	message kafkago.Message,
+) error {
+	if c == nil {
+		return fmt.Errorf("consumer is required")
+	}
+
+	if c.processor == nil {
+		return fmt.Errorf("event processor is required")
+	}
+
+	if c.repository == nil {
+		return fmt.Errorf("event repository is required")
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	var event models.Event
+
+	if err := json.Unmarshal(message.Value, &event); err != nil {
+		return fmt.Errorf("decode event: %w", err)
+	}
+
+	normalized, err := normalizeEvent(event)
+	if err != nil {
+		return err
 	}
 
 	result, err := c.processor.Apply(ctx, normalized)
@@ -277,14 +589,29 @@ func (c *Consumer) processMessage(
 		return fmt.Errorf("apply event: %w", err)
 	}
 
-	// SCORE_UPDATE events are not stored in the durable timeline.
+	// Validate the processor result before writing anything to PostgreSQL.
+	if result.State.MatchID != normalized.MatchID {
+		return fmt.Errorf(
+			"processor returned invalid match state: got match_id %d, want %d",
+			result.State.MatchID,
+			normalized.MatchID,
+		)
+	}
+
+	// Persist every timeline event, including duplicates and stale events.
+	// This allows a replay to repair a previous SQL failure after Redis
+	// already accepted the event.
 	if normalized.Type != models.ScoreUpdate {
 		if err := c.repository.SaveEvent(ctx, normalized); err != nil {
 			return fmt.Errorf("save event: %w", err)
 		}
 	}
 
-	if result.StateChanged {
+	// Always add the resulting state, even when StateChanged is false.
+	// A previous snapshot write may have failed and needs another attempt.
+	if c.snapshotWriter != nil {
+		c.snapshotWriter.Add(result.State)
+	} else {
 		if err := c.repository.SaveSnapshot(ctx, result.State); err != nil {
 			return fmt.Errorf("save snapshot: %w", err)
 		}

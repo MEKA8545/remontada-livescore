@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -37,8 +38,10 @@ func (f *fakeSequenceAllocator) Next(
 }
 
 type fakePublisher struct {
-	events []models.Event
-	err    error
+	events          []models.Event
+	err             error
+	resultOverride  []error
+	overrideResults bool
 }
 
 func (f *fakePublisher) PublishBatch(
@@ -46,6 +49,10 @@ func (f *fakePublisher) PublishBatch(
 	events []models.Event,
 ) []error {
 	f.events = append(f.events, events...)
+
+	if f.overrideResults {
+		return f.resultOverride
+	}
 
 	results := make([]error, len(events))
 
@@ -59,18 +66,10 @@ func (f *fakePublisher) PublishBatch(
 func newTestHandler() (*EventHandler, *fakePublisher) {
 	publisher := &fakePublisher{}
 
-	matches := &fakeMatchChecker{
-		exists: true,
-	}
-
-	sequence := &fakeSequenceAllocator{
-		seq: 1,
-	}
-
 	handler := NewEventHandler(
 		publisher,
-		matches,
-		sequence,
+		&fakeMatchChecker{exists: true},
+		&fakeSequenceAllocator{seq: 1},
 	)
 
 	return handler, publisher
@@ -82,8 +81,13 @@ func validEventJSON() string {
 		"type": "GOAL",
 		"score": "1-0",
 		"minute": 25,
-		"team": "home"
+		"team": "home",
+		"player": "Player One"
 	}`
+}
+
+func jsonNumber(value int64) string {
+	return strconv.FormatInt(value, 10)
 }
 
 func TestIngestEventSuccess(t *testing.T) {
@@ -109,10 +113,7 @@ func TestIngestEventSuccess(t *testing.T) {
 	}
 
 	if len(publisher.events) != 1 {
-		t.Fatalf(
-			"expected 1 published event, got %d",
-			len(publisher.events),
-		)
+		t.Fatalf("expected 1 published event, got %d", len(publisher.events))
 	}
 
 	if publisher.events[0].Seq == nil {
@@ -134,10 +135,7 @@ func TestIngestEventInvalidJSON(t *testing.T) {
 	handler.IngestEvent(response, request)
 
 	if response.Code != http.StatusBadRequest {
-		t.Fatalf(
-			"expected status 400, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 400, got %d", response.Code)
 	}
 }
 
@@ -149,7 +147,8 @@ func TestIngestEventInvalidScore(t *testing.T) {
 		"type": "GOAL",
 		"score": "invalid",
 		"minute": 25,
-		"team": "home"
+		"team": "home",
+		"player": "Player One"
 	}`
 
 	request := httptest.NewRequest(
@@ -163,10 +162,7 @@ func TestIngestEventInvalidScore(t *testing.T) {
 	handler.IngestEvent(response, request)
 
 	if response.Code != http.StatusBadRequest {
-		t.Fatalf(
-			"expected status 400, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 400, got %d", response.Code)
 	}
 }
 
@@ -190,10 +186,7 @@ func TestIngestEventMatchNotFound(t *testing.T) {
 	handler.IngestEvent(response, request)
 
 	if response.Code != http.StatusNotFound {
-		t.Fatalf(
-			"expected status 404, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 404, got %d", response.Code)
 	}
 
 	if len(publisher.events) != 0 {
@@ -223,10 +216,7 @@ func TestIngestEventKafkaFailure(t *testing.T) {
 	handler.IngestEvent(response, request)
 
 	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf(
-			"expected status 503, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 503, got %d", response.Code)
 	}
 }
 
@@ -256,13 +246,14 @@ func TestIngestEventLegacyDefaults(t *testing.T) {
 		)
 	}
 
+	if len(publisher.events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(publisher.events))
+	}
+
 	event := publisher.events[0]
 
 	if event.Type != models.ScoreUpdate {
-		t.Fatalf(
-			"expected default type SCORE_UPDATE, got %s",
-			event.Type,
-		)
+		t.Fatalf("expected SCORE_UPDATE, got %s", event.Type)
 	}
 
 	if event.Minute == nil || *event.Minute != 0 {
@@ -271,6 +262,10 @@ func TestIngestEventLegacyDefaults(t *testing.T) {
 
 	if event.TS == "" {
 		t.Fatal("expected default timestamp")
+	}
+
+	if event.Seq == nil || *event.Seq != 1 {
+		t.Fatal("expected sequence to be assigned")
 	}
 }
 
@@ -294,10 +289,149 @@ func TestIngestEventSequenceFailure(t *testing.T) {
 	handler.IngestEvent(response, request)
 
 	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status 503, got %d", response.Code)
+	}
+}
+
+func TestIngestEventRejectsNonPositiveSequence(t *testing.T) {
+	tests := []struct {
+		name string
+		seq  int64
+	}{
+		{name: "zero sequence", seq: 0},
+		{name: "negative sequence", seq: -1},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler, publisher := newTestHandler()
+
+			body := `{
+				"match_id": 10,
+				"type": "GOAL",
+				"score": "1-0",
+				"minute": 25,
+				"seq": ` + jsonNumber(test.seq) + `,
+				"team": "home",
+				"player": "Player One"
+			}`
+
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/api/v1/events",
+				strings.NewReader(body),
+			)
+
+			response := httptest.NewRecorder()
+
+			handler.IngestEvent(response, request)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf(
+					"expected status 400, got %d. Body: %s",
+					response.Code,
+					response.Body.String(),
+				)
+			}
+
+			if len(publisher.events) != 0 {
+				t.Fatal("invalid sequence event should not be published")
+			}
+		})
+	}
+}
+
+func TestIngestEventRequiresPlayerForGoal(t *testing.T) {
+	handler, publisher := newTestHandler()
+
+	body := `{
+		"match_id": 10,
+		"type": "GOAL",
+		"score": "1-0",
+		"minute": 25,
+		"team": "home",
+		"player": "   "
+	}`
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/events",
+		strings.NewReader(body),
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.IngestEvent(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d", response.Code)
+	}
+
+	if len(publisher.events) != 0 {
+		t.Fatal("event without player should not be published")
+	}
+}
+
+func TestIngestEventAcceptsRFC3339NanoTimestamp(t *testing.T) {
+	handler, publisher := newTestHandler()
+
+	body := `{
+		"match_id": 10,
+		"type": "GOAL",
+		"score": "1-0",
+		"minute": 25,
+		"team": "home",
+		"player": "Player One",
+		"ts": "2026-12-16T02:23:40.123456789Z"
+	}`
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/events",
+		strings.NewReader(body),
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.IngestEvent(response, request)
+
+	if response.Code != http.StatusAccepted {
 		t.Fatalf(
-			"expected status 503, got %d",
+			"expected status 202, got %d. Body: %s",
 			response.Code,
+			response.Body.String(),
 		)
+	}
+
+	if len(publisher.events) != 1 {
+		t.Fatalf("expected 1 published event, got %d", len(publisher.events))
+	}
+}
+
+func TestIngestEventRejectsPublisherResultCountMismatch(t *testing.T) {
+	publisher := &fakePublisher{
+		overrideResults: true,
+		resultOverride:  []error{},
+	}
+
+	handler := NewEventHandler(
+		publisher,
+		&fakeMatchChecker{exists: true},
+		&fakeSequenceAllocator{seq: 1},
+	)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/events",
+		strings.NewReader(validEventJSON()),
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.IngestEvent(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status 503, got %d", response.Code)
 	}
 }
 
@@ -311,14 +445,16 @@ func TestIngestBatchPartialSuccess(t *testing.T) {
 				"type": "GOAL",
 				"score": "1-0",
 				"minute": 25,
-				"team": "home"
+				"team": "home",
+				"player": "Player One"
 			},
 			{
 				"match_id": 10,
 				"type": "GOAL",
 				"score": "wrong",
 				"minute": 30,
-				"team": "home"
+				"team": "home",
+				"player": "Player Two"
 			}
 		]
 	}`
@@ -334,10 +470,7 @@ func TestIngestBatchPartialSuccess(t *testing.T) {
 	handler.IngestBatch(response, request)
 
 	if response.Code != http.StatusAccepted {
-		t.Fatalf(
-			"expected status 202, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 202, got %d", response.Code)
 	}
 
 	var result models.BatchResponse
@@ -355,10 +488,7 @@ func TestIngestBatchPartialSuccess(t *testing.T) {
 	}
 
 	if len(publisher.events) != 1 {
-		t.Fatalf(
-			"expected 1 published event, got %d",
-			len(publisher.events),
-		)
+		t.Fatalf("expected 1 published event, got %d", len(publisher.events))
 	}
 }
 
@@ -370,7 +500,6 @@ func TestIngestBatchTooLarge(t *testing.T) {
 	body, err := json.Marshal(models.BatchRequest{
 		Events: events,
 	})
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,10 +515,7 @@ func TestIngestBatchTooLarge(t *testing.T) {
 	handler.IngestBatch(response, request)
 
 	if response.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf(
-			"expected status 413, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 413, got %d", response.Code)
 	}
 }
 
@@ -411,7 +537,8 @@ func TestIngestBatchKafkaFailure(t *testing.T) {
 				"type": "GOAL",
 				"score": "1-0",
 				"minute": 25,
-				"team": "home"
+				"team": "home",
+				"player": "Player One"
 			}
 		]
 	}`
@@ -427,9 +554,80 @@ func TestIngestBatchKafkaFailure(t *testing.T) {
 	handler.IngestBatch(response, request)
 
 	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf(
-			"expected status 503, got %d",
-			response.Code,
-		)
+		t.Fatalf("expected status 503, got %d", response.Code)
+	}
+}
+
+func TestIngestBatchRejectsPublisherResultCountMismatch(t *testing.T) {
+	publisher := &fakePublisher{
+		overrideResults: true,
+		resultOverride:  []error{nil, nil},
+	}
+
+	handler := NewEventHandler(
+		publisher,
+		&fakeMatchChecker{exists: true},
+		&fakeSequenceAllocator{seq: 1},
+	)
+
+	body := `{
+		"events": [
+			{
+				"match_id": 10,
+				"type": "GOAL",
+				"score": "1-0",
+				"minute": 25,
+				"team": "home",
+				"player": "Player One"
+			}
+		]
+	}`
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/events/batch",
+		strings.NewReader(body),
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.IngestBatch(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status 503, got %d", response.Code)
+	}
+
+	var result models.BatchResponse
+
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Accepted != 0 {
+		t.Fatalf("expected 0 accepted, got %d", result.Accepted)
+	}
+
+	if result.Rejected != 1 {
+		t.Fatalf("expected 1 rejected, got %d", result.Rejected)
+	}
+}
+
+func TestIngestEventRequestBodyTooLarge(t *testing.T) {
+	handler, _ := newTestHandler()
+
+	body := strings.Repeat(" ", (10<<20)+1)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/events",
+		strings.NewReader(body),
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.IngestEvent(response, request)
+
+	if response.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected status 413, got %d", response.Code)
 	}
 }

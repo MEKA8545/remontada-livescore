@@ -13,14 +13,20 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 )
 
+// KafkaWriter makes the producer easier to test without a real Kafka broker.
+type KafkaWriter interface {
+	WriteMessages(context.Context, ...kafkago.Message) error
+	Close() error
+}
+
 type Producer struct {
-	writer *kafkago.Writer
+	writer KafkaWriter
 }
 
 func NewProducer(cfg config.Config) (*Producer, error) {
 	brokers := strings.Split(cfg.KafkaBrokers, ",")
-
 	var addresses []string
+
 	for _, broker := range brokers {
 		broker = strings.TrimSpace(broker)
 		if broker != "" {
@@ -50,11 +56,26 @@ func NewProducer(cfg config.Config) (*Producer, error) {
 	return &Producer{writer: writer}, nil
 }
 
-func (p *Producer) PublishBatch(
-	ctx context.Context,
-	events []models.Event,
-) []error {
+func newProducerWithWriter(writer KafkaWriter) *Producer {
+	return &Producer{writer: writer}
+}
+
+func (p *Producer) PublishBatch(ctx context.Context, events []models.Event) []error {
 	results := make([]error, len(events))
+
+	if len(events) == 0 {
+		return results
+	}
+
+	if p == nil || p.writer == nil {
+		for i := range events {
+			results[i] = fmt.Errorf("Kafka writer is not initialized")
+		}
+		return results
+	}
+
+	messages := make([]kafkago.Message, 0, len(events))
+	originalIndexes := make([]int, 0, len(events))
 
 	for i, event := range events {
 		if event.MatchID <= 0 {
@@ -68,14 +89,48 @@ func (p *Producer) PublishBatch(
 			continue
 		}
 
-		message := kafkago.Message{
+		messages = append(messages, kafkago.Message{
 			Key:   []byte(strconv.FormatInt(event.MatchID, 10)),
 			Value: value,
-		}
+		})
+		originalIndexes = append(originalIndexes, i)
+	}
 
-		if err := p.writer.WriteMessages(ctx, message); err != nil {
-			results[i] = fmt.Errorf("event %d: publish to Kafka: %w", i, err)
+	if len(messages) == 0 {
+		return results
+	}
+
+	err := p.writer.WriteMessages(ctx, messages...)
+	if err == nil {
+		return results
+	}
+
+	if writeErrors, ok := err.(kafkago.WriteErrors); ok {
+		for i, writeErr := range writeErrors {
+			if writeErr == nil {
+				continue
+			}
+
+			if i >= len(originalIndexes) {
+				break
+			}
+
+			originalIndex := originalIndexes[i]
+			results[originalIndex] = fmt.Errorf(
+				"event %d: publish to Kafka: %w",
+				originalIndex,
+				writeErr,
+			)
 		}
+		return results
+	}
+
+	for _, originalIndex := range originalIndexes {
+		results[originalIndex] = fmt.Errorf(
+			"event %d: publish to Kafka: %w",
+			originalIndex,
+			err,
+		)
 	}
 
 	return results

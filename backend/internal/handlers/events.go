@@ -69,19 +69,24 @@ func validateEvent(event models.Event) string {
 		return "INVALID_MINUTE"
 	}
 
-	if event.Type == models.Goal ||
-		event.Type == models.YellowCard ||
-		event.Type == models.RedCard {
+	if event.Seq != nil && *event.Seq <= 0 {
+		return "INVALID_SEQUENCE"
+	}
 
-		team := strings.ToLower(event.Team)
-
+	switch event.Type {
+	case models.Goal, models.YellowCard, models.RedCard:
+		team := strings.ToLower(strings.TrimSpace(event.Team))
 		if team != "home" && team != "away" {
 			return "INVALID_TEAM"
+		}
+
+		if strings.TrimSpace(event.Player) == "" {
+			return "INVALID_PLAYER"
 		}
 	}
 
 	if event.TS != "" {
-		if _, err := time.Parse(time.RFC3339, event.TS); err != nil {
+		if _, err := time.Parse(time.RFC3339Nano, event.TS); err != nil {
 			return "INVALID_TIMESTAMP"
 		}
 	}
@@ -93,8 +98,6 @@ func (h *EventHandler) prepare(
 	ctx context.Context,
 	event models.Event,
 ) (models.Event, string) {
-
-	// Apply legacy defaults before validation.
 	if event.Type == "" {
 		event.Type = models.ScoreUpdate
 	}
@@ -116,27 +119,24 @@ func (h *EventHandler) prepare(
 		return event, "MATCH_NOT_FOUND"
 	}
 
-	// Default minute to zero.
 	if event.Minute == nil {
 		minute := 0
 		event.Minute = &minute
 	}
 
-	// Assign sequence if it was not provided.
 	if event.Seq == nil {
 		if h.sequence == nil {
 			return event, "SEQUENCE_UNAVAILABLE"
 		}
 
 		seq, err := h.sequence.Next(ctx, event.MatchID)
-		if err != nil {
+		if err != nil || seq <= 0 {
 			return event, "SEQUENCE_UNAVAILABLE"
 		}
 
 		event.Seq = &seq
 	}
 
-	// Default timestamp to UTC.
 	if event.TS == "" {
 		event.TS = time.Now().UTC().Format(time.RFC3339Nano)
 	}
@@ -147,8 +147,8 @@ func (h *EventHandler) prepare(
 func (h *EventHandler) IngestEvent(w http.ResponseWriter, r *http.Request) {
 	var event models.Event
 
-	if err := decodeJSON(r, &event); err != nil {
-		server.WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid JSON body")
+	if err := decodeJSON(w, r, &event); err != nil {
+		writeDecodeError(w, err)
 		return
 	}
 
@@ -159,14 +159,24 @@ func (h *EventHandler) IngestEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.publisher == nil {
-		server.WriteError(w, http.StatusServiceUnavailable, "KAFKA_UNAVAILABLE", "Event publisher is unavailable")
+		server.WriteError(
+			w,
+			http.StatusServiceUnavailable,
+			"KAFKA_UNAVAILABLE",
+			"Event publisher is unavailable",
+		)
 		return
 	}
 
 	results := h.publisher.PublishBatch(r.Context(), []models.Event{event})
 
-	if len(results) == 0 || results[0] != nil {
-		server.WriteError(w, http.StatusServiceUnavailable, "KAFKA_UNAVAILABLE", "Could not publish event")
+	if len(results) != 1 || results[0] != nil {
+		server.WriteError(
+			w,
+			http.StatusServiceUnavailable,
+			"KAFKA_UNAVAILABLE",
+			"Could not publish event",
+		)
 		return
 	}
 
@@ -178,18 +188,28 @@ func (h *EventHandler) IngestEvent(w http.ResponseWriter, r *http.Request) {
 func (h *EventHandler) IngestBatch(w http.ResponseWriter, r *http.Request) {
 	var request models.BatchRequest
 
-	if err := decodeJSON(r, &request); err != nil {
-		server.WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid JSON body")
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeDecodeError(w, err)
 		return
 	}
 
 	if len(request.Events) > 5000 {
-		server.WriteError(w, http.StatusRequestEntityTooLarge, "BATCH_TOO_LARGE", "Maximum batch size is 5000")
+		server.WriteError(
+			w,
+			http.StatusRequestEntityTooLarge,
+			"BATCH_TOO_LARGE",
+			"Maximum batch size is 5000",
+		)
 		return
 	}
 
 	if len(request.Events) == 0 {
-		server.WriteError(w, http.StatusBadRequest, "EMPTY_BATCH", "Batch cannot be empty")
+		server.WriteError(
+			w,
+			http.StatusBadRequest,
+			"EMPTY_BATCH",
+			"Batch cannot be empty",
+		)
 		return
 	}
 
@@ -204,7 +224,6 @@ func (h *EventHandler) IngestBatch(w http.ResponseWriter, r *http.Request) {
 	addError := func(index int, code string) {
 		response.Rejected++
 
-		// Return only the first 10 errors.
 		if len(response.Errors) < 10 {
 			response.Errors = append(response.Errors, models.BatchError{
 				Index: index,
@@ -237,12 +256,20 @@ func (h *EventHandler) IngestBatch(w http.ResponseWriter, r *http.Request) {
 		} else {
 			results := h.publisher.PublishBatch(r.Context(), prepared)
 
-			for i, index := range originalIndexes {
-				if i >= len(results) || results[i] != nil {
-					publishFailed = true
+			if len(results) != len(prepared) {
+				publishFailed = true
+
+				for _, index := range originalIndexes {
 					addError(index, "KAFKA_UNAVAILABLE")
-				} else {
-					response.Accepted++
+				}
+			} else {
+				for i, index := range originalIndexes {
+					if results[i] != nil {
+						publishFailed = true
+						addError(index, "KAFKA_UNAVAILABLE")
+					} else {
+						response.Accepted++
+					}
 				}
 			}
 		}
@@ -265,8 +292,12 @@ func (h *EventHandler) IngestBatch(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, status, response)
 }
 
-func decodeJSON(r *http.Request, destination interface{}) error {
-	r.Body = http.MaxBytesReader(nil, r.Body, 10<<20)
+func decodeJSON(
+	w http.ResponseWriter,
+	r *http.Request,
+	destination interface{},
+) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 
 	decoder := json.NewDecoder(r.Body)
 
@@ -286,15 +317,51 @@ func decodeJSON(r *http.Request, destination interface{}) error {
 	return nil
 }
 
+func writeDecodeError(w http.ResponseWriter, err error) {
+	var maxBytesError *http.MaxBytesError
+
+	if errors.As(err, &maxBytesError) {
+		server.WriteError(
+			w,
+			http.StatusRequestEntityTooLarge,
+			"REQUEST_TOO_LARGE",
+			"Request body exceeds the maximum allowed size",
+		)
+		return
+	}
+
+	server.WriteError(
+		w,
+		http.StatusBadRequest,
+		"INVALID_JSON",
+		"Invalid JSON body",
+	)
+}
+
 func writeEventError(w http.ResponseWriter, code string) {
 	switch code {
 	case "MATCH_NOT_FOUND":
-		server.WriteError(w, http.StatusNotFound, code, "Match does not exist")
+		server.WriteError(
+			w,
+			http.StatusNotFound,
+			code,
+			"Match does not exist",
+		)
 
 	case "DEPENDENCY_UNAVAILABLE", "SEQUENCE_UNAVAILABLE":
-		server.WriteError(w, http.StatusServiceUnavailable, code, "A required service is unavailable")
+		server.WriteError(
+			w,
+			http.StatusServiceUnavailable,
+			code,
+			"A required service is unavailable",
+		)
 
 	default:
-		server.WriteError(w, http.StatusBadRequest, code, "Invalid event")
+		server.WriteError(
+			w,
+			http.StatusBadRequest,
+			code,
+			"Invalid event",
+		)
 	}
 }
