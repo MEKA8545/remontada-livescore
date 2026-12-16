@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/MEKA8545/remontada-livescore/backend/internal/cache"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/contracts"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/models"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/server"
@@ -131,6 +132,36 @@ func (h *Handlers) GetMatch(w http.ResponseWriter, r *http.Request) {
 	if cacheErr == nil {
 		server.WriteJSON(w, http.StatusOK, state.MatchView)
 		return
+	}
+
+	// Production recovery must include the durable timeline, not only a snapshot.
+	// Keep the narrow interface fallback for implementations without recovery support.
+	if loader, ok := h.deps.Repository.(cache.RecoveryLoader); ok {
+		if restorer, ok := h.deps.Cache.(fullRestorer); ok {
+			recovery, err := loader.LoadMatchRecovery(r.Context(), matchID)
+			if err != nil {
+				if errors.Is(err, contracts.ErrNotFound) {
+					server.WriteError(w, http.StatusNotFound, "MATCH_NOT_FOUND", "match not found")
+				} else {
+					server.WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "match recovery unavailable")
+				}
+				return
+			}
+			state, err := cache.RecoveredState(recovery)
+			if err != nil {
+				server.WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "match recovery unavailable")
+				return
+			}
+			if errors.Is(cacheErr, contracts.ErrNotFound) {
+				if err := restorer.RestoreWithEvents(r.Context(), recovery); err == nil {
+					if fresh, err := h.deps.Cache.GetMatch(r.Context(), matchID); err == nil {
+						state = fresh
+					}
+				}
+			}
+			server.WriteJSON(w, http.StatusOK, state.MatchView)
+			return
+		}
 	}
 
 	state, repoErr := h.deps.Repository.GetMatch(r.Context(), matchID)

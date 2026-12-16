@@ -136,24 +136,14 @@ func isValidISO8601(s string) bool {
 	return false
 }
 
-// matchExists checks existence via the cache first, then the repository.
-// If the cache answers cleanly ("no") but the repository is unavailable we
-// trust the cache negative so callers receive 404 instead of a spurious 503.
-// If the cache is unavailable we surface the repository result directly.
+// matchExists checks existence via the cache first, then the durable repository.
+// A cache miss cannot prove that a durable match does not exist.
 func (h *Handlers) matchExists(ctx context.Context, matchID int64) (bool, error) {
 	cacheExists, cacheErr := h.deps.Cache.MatchExists(ctx, matchID)
 	if cacheErr == nil && cacheExists {
 		return true, nil
 	}
-
-	repoExists, repoErr := h.deps.Repository.MatchExists(ctx, matchID)
-	if repoErr == nil {
-		return repoExists, nil
-	}
-	if cacheErr == nil {
-		return false, nil
-	}
-	return false, repoErr
+	return h.deps.Repository.MatchExists(ctx, matchID)
 }
 
 // sanitizeTimeline removes SCORE_UPDATE snapshots (never part of the timeline)
