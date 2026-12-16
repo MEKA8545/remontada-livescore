@@ -38,19 +38,23 @@ func (s *Store) CreateMatch(ctx context.Context, m models.MatchState) error {
 }
 
 const matchColumns = `match_id, home_team, away_team, start_time, score, minute, status,
-	yellow_home, red_home, yellow_away, red_away, updated_at, last_seq, status_seq`
+	yellow_home, red_home, yellow_away, red_away, updated_at, last_seq, status_seq, finished_at`
 
-func scanMatch(row pgx.Row, extra ...any) (models.MatchState, error) {
+func scanMatch(row pgx.Row) (models.MatchState, error) {
 	var m models.MatchState
 	var start, updated time.Time
+	var finished *time.Time
 	dest := []any{&m.MatchID, &m.HomeTeam, &m.AwayTeam, &start, &m.Score, &m.Minute, &m.Status,
 		&m.Cards.Home.Yellow, &m.Cards.Home.Red, &m.Cards.Away.Yellow, &m.Cards.Away.Red,
-		&updated, &m.LastSeq, &m.StatusSeq}
-	if err := row.Scan(append(dest, extra...)...); err != nil {
+		&updated, &m.LastSeq, &m.StatusSeq, &finished}
+	if err := row.Scan(dest...); err != nil {
 		return models.MatchState{}, wrap(err)
 	}
 	m.StartTime = start.UTC().Format(startLayout)
 	m.UpdatedAt = updated.UTC().Format(time.RFC3339Nano)
+	if finished != nil {
+		m.FinishedAt = finished.UTC()
+	}
 	return m, nil
 }
 

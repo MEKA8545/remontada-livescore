@@ -81,6 +81,13 @@ func DecodeState(id int64, h map[string]string) (models.MatchState, error) {
 	if e := validateState(m); e != nil {
 		return m, unavailable(e)
 	}
+	if m.Status == models.Finished {
+		deadline, err := strconv.ParseInt(h["_expires_at_ms"], 10, 64)
+		if err != nil || deadline <= 0 {
+			return m, unavailable(errors.New("invalid finished deadline"))
+		}
+		m.FinishedAt = time.UnixMilli(deadline).UTC().Add(-24 * time.Hour)
+	}
 	return m, nil
 }
 func (s *Store) GetMatch(ctx context.Context, id int64) (models.MatchState, error) {
@@ -223,6 +230,9 @@ func (s *Store) restore(ctx context.Context, r Recovery, ready bool) error {
 	deadline := int64(0)
 	if m.Status == models.Finished {
 		f := r.FinishedAt
+		if f.IsZero() {
+			f = m.FinishedAt
+		}
 		if f.IsZero() {
 			f = updated
 		}
