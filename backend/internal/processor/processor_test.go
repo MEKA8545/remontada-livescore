@@ -2,19 +2,22 @@ package processor_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"github.com/MEKA8545/remontada-livescore/backend/internal/cache"
-	"github.com/MEKA8545/remontada-livescore/backend/internal/contracts"
-	"github.com/MEKA8545/remontada-livescore/backend/internal/models"
-	"github.com/MEKA8545/remontada-livescore/backend/internal/processor"
-	"github.com/redis/go-redis/v9"
 	"math"
+	"math/big"
 	"os"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/MEKA8545/remontada-livescore/backend/internal/cache"
+	"github.com/MEKA8545/remontada-livescore/backend/internal/contracts"
+	"github.com/MEKA8545/remontada-livescore/backend/internal/models"
+	"github.com/MEKA8545/remontada-livescore/backend/internal/processor"
+	"github.com/redis/go-redis/v9"
 )
 
 func fixture(t *testing.T) (context.Context, *redis.Client, *cache.Store, *processor.Processor, models.MatchState) {
@@ -40,7 +43,11 @@ func fixture(t *testing.T) (context.Context, *redis.Client, *cache.Store, *proce
 	if e = store.Ping(ctx); e != nil {
 		t.Fatal(e)
 	}
-	id := time.Now().UnixNano()
+	randomID, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := randomID.Int64() + 1
 	state := models.MatchState{MatchView: models.MatchView{ScoreView: models.ScoreView{MatchID: id, HomeTeam: "Barcelona", AwayTeam: "Madrid", Score: "0-0", Status: models.Scheduled}, StartTime: cache.FormatTime(time.Now()), UpdatedAt: cache.FormatTime(time.Now())}}
 	t.Cleanup(func() {
 		c, x := context.WithTimeout(context.Background(), 3*time.Second)

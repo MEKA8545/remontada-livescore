@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"math/big"
 	"os"
 	"strconv"
 	"testing"
@@ -39,7 +41,11 @@ func TestRedisPostgresRecovery(t *testing.T) {
 	if err := client.Ping(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
-	id := time.Now().UnixNano()
+	randomID, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := randomID.Int64() + 1
 	keys := []string{cache.MatchKey(id), cache.EventsKey(id), cache.SeenKey(id)}
 	t.Cleanup(func() {
 		c, stop := context.WithTimeout(context.Background(), 3*time.Second)
