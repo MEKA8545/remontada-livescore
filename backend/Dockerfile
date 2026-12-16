@@ -1,4 +1,4 @@
-FROM golang:1.22-alpine AS build
+FROM golang:1.23-alpine AS build
 ARG SERVICE=api
 WORKDIR /src
 COPY go.mod go.sum ./

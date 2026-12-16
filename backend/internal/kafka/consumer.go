@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MEKA8545/remontada-livescore/backend/internal/contracts"
+	"github.com/MEKA8545/remontada-livescore/backend/internal/metrics"
 	"github.com/MEKA8545/remontada-livescore/backend/internal/models"
 	kafkago "github.com/segmentio/kafka-go"
 )
@@ -37,6 +38,7 @@ type Consumer struct {
 	processor      contracts.EventProcessor
 	repository     contracts.EventRepository
 	snapshotWriter SnapshotWriter
+	metrics        contracts.Metrics
 	flushInterval  time.Duration
 }
 
@@ -115,6 +117,15 @@ func (c *Consumer) SetSnapshotWriter(writer SnapshotWriter) {
 	}
 
 	c.snapshotWriter = writer
+}
+
+// SetMetrics attaches the API's shared Redis-backed counters.
+// Metric increments are best effort: failures never block Kafka processing.
+func (c *Consumer) SetMetrics(service contracts.Metrics) {
+	if c == nil {
+		return
+	}
+	c.metrics = service
 }
 
 // SetFlushInterval changes the periodic snapshot flush interval.
@@ -614,6 +625,18 @@ func (c *Consumer) processMessage(
 	} else {
 		if err := c.repository.SaveSnapshot(ctx, result.State); err != nil {
 			return fmt.Errorf("save snapshot: %w", err)
+		}
+	}
+
+	if c.metrics != nil {
+		_ = c.metrics.Add(ctx, metrics.CounterEventsReceived, 1)
+		switch {
+		case result.Duplicate:
+			_ = c.metrics.Add(ctx, metrics.CounterEventsDuplicate, 1)
+		case result.Stale:
+			_ = c.metrics.Add(ctx, metrics.CounterEventsStale, 1)
+		case result.StateChanged:
+			_ = c.metrics.Add(ctx, metrics.CounterEventsApplied, 1)
 		}
 	}
 

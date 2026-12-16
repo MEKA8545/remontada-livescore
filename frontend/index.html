@@ -1,14 +1,208 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Remontada LiveScore</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Remontada LiveScore</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/app.js" defer></script>
 </head>
 <body>
 <main>
-<h1>Remontada LiveScore</h1>
-<p>Frontend starter only. Module E will implement the live matches, details, admin and analytics pages.</p>
+    <div class="top-bar">
+        <div>
+            <h1>Remontada LiveScore</h1>
+            <p>Real-Time IoT Football Match & Event Streaming Platform</p>
+        </div>
+        <div class="mode-controls">
+            <button type="button" id="modeToggleBtn" class="mode-badge" aria-pressed="true">
+                MODE: MOCK DATA
+            </button>
+            <button type="button" id="apiConfigBtn" class="config-btn" title="Configure API Base URL">
+                API URL
+            </button>
+        </div>
+    </div>
+
+    <div id="apiConfigPanel" class="api-config-panel hidden">
+        <label for="apiBaseInput">API Base URL (Default: <code>/api/v1</code> for Docker/Nginx):</label>
+        <div class="config-row">
+            <input type="text" id="apiBaseInput" value="/api/v1" placeholder="/api/v1 or http://localhost:8000/api/v1">
+            <button type="button" id="saveApiBaseBtn" class="gold-btn-sm">Apply</button>
+            <button type="button" id="resetApiBaseBtn" class="outline-btn-sm">Reset</button>
+        </div>
+    </div>
+
+    <header class="header">
+        <nav class="navbar" aria-label="Main Navigation">
+            <a href="#matches" class="nav-link active" data-tab="matchesSection">Matches</a>
+            <a href="#admin" class="nav-link" data-tab="adminSection">Admin</a>
+            <a href="#analytics" class="nav-link" data-tab="analyticsSection">Analytics</a>
+        </nav>
+    </header>
+
+    <!-- Safhet el Matches -->
+    <section id="matchesSection" class="tab-section" aria-labelledby="matchesHeading">
+        <div class="section-header">
+            <div>
+                <h2 id="matchesHeading">Football Matches</h2>
+                <p>Follow your favorite matches in real time.</p>
+            </div>
+            <span id="pollingStatus" class="live-indicator" aria-live="polite">● MOCK MODE</span>
+        </div>
+
+        <div class="filters" role="group" aria-label="Match Status Filters">
+            <button type="button" class="filter-btn active" data-filter="all">All</button>
+            <button type="button" class="filter-btn" data-filter="live">Live</button>
+            <button type="button" class="filter-btn" data-filter="scheduled">Scheduled</button>
+            <button type="button" class="filter-btn" data-filter="finished">Finished</button>
+        </div>
+
+        <div id="pollingWarning" class="warning-banner hidden" role="alert"></div>
+        <div id="matchesList" aria-live="polite"></div>
+        <nav id="paginationControls" class="pagination" aria-label="Matches Pagination"></nav>
+    </section>
+
+    <!-- Safhet el Admin -->
+    <section id="adminSection" class="tab-section hidden" aria-labelledby="adminHeading">
+        <div class="section-header">
+            <div>
+                <h2 id="adminHeading">Admin Control Panel</h2>
+                <p>Create matches and publish real-time events to Kafka.</p>
+            </div>
+        </div>
+
+        <div class="admin-grid">
+            <form id="createMatchForm" class="admin-card" novalidate>
+                <h3>Create New Match</h3>
+
+                <label for="matchIdInput">Match ID (Positive Integer) *</label>
+                <input type="number" id="matchIdInput" min="1" step="1" placeholder="e.g. 1001" required>
+
+                <label for="homeTeamInput">Home Team *</label>
+                <input type="text" id="homeTeamInput" maxlength="80" placeholder="e.g. Barcelona" required>
+
+                <label for="awayTeamInput">Away Team *</label>
+                <input type="text" id="awayTeamInput" maxlength="80" placeholder="e.g. Real Madrid" required>
+
+                <label for="startTimeInput">Start Time (UTC) *</label>
+                <input type="datetime-local" id="startTimeInput" required>
+                <small class="field-hint">Entered date/time is sent directly as UTC (ISO 8601 Z).</small>
+
+                <button type="submit" id="createMatchSubmitBtn" class="gold-btn">Create Match</button>
+            </form>
+
+            <form id="sendEventForm" class="admin-card" novalidate>
+                <h3>Publish Match Event</h3>
+
+                <div class="form-row">
+                    <div>
+                        <label for="eventMatchId">Match ID *</label>
+                        <input type="number" id="eventMatchId" min="1" step="1" placeholder="e.g. 1001" required>
+                    </div>
+                    <div>
+                        <label for="eventType">Event Type *</label>
+                        <select id="eventType" required>
+                            <option value="KICKOFF">KICKOFF</option>
+                            <option value="GOAL">GOAL</option>
+                            <option value="YELLOW_CARD">YELLOW_CARD</option>
+                            <option value="RED_CARD">RED_CARD</option>
+                            <option value="HALF_TIME">HALF_TIME</option>
+                            <option value="SECOND_HALF">SECOND_HALF</option>
+                            <option value="FULL_TIME">FULL_TIME</option>
+                            <option value="SCORE_UPDATE">SCORE_UPDATE</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label for="eventHomeScore">Home Score *</label>
+                        <input type="number" id="eventHomeScore" min="0" step="1" value="0" required>
+                    </div>
+                    <div>
+                        <label for="eventAwayScore">Away Score *</label>
+                        <input type="number" id="eventAwayScore" min="0" step="1" value="0" required>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label for="eventMinute">Minute (0-150) *</label>
+                        <input type="number" id="eventMinute" min="0" max="150" step="1" value="0" required>
+                    </div>
+                    <div>
+                        <label for="eventSeq">Sequence (Optional)</label>
+                        <input type="number" id="eventSeq" min="1" step="1" placeholder="Auto if empty">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div>
+                        <label for="eventTeam" id="eventTeamLabel">Team</label>
+                        <select id="eventTeam">
+                            <option value="">-- Select Team --</option>
+                            <option value="home">Home</option>
+                            <option value="away">Away</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="eventPlayer" id="eventPlayerLabel">Player Name</label>
+                        <input type="text" id="eventPlayer" maxlength="80" placeholder="e.g. R. Silva">
+                    </div>
+                </div>
+
+                <div id="redCardReasonGroup" class="hidden">
+                    <label for="eventReason">Red Card Reason *</label>
+                    <select id="eventReason">
+                        <option value="STRAIGHT_RED">STRAIGHT_RED</option>
+                        <option value="SECOND_YELLOW">SECOND_YELLOW</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="eventIdInput">Event ID (Idempotency Key)</label>
+                    <div class="config-row">
+                        <input type="text" id="eventIdInput" maxlength="64" placeholder="Auto-generated per event">
+                        <button type="button" id="regenEventIdBtn" class="outline-btn-sm" title="Generate new unique Event ID">New ID</button>
+                    </div>
+                    <small class="field-hint">Kept unchanged on retry to prevent duplicate processing.</small>
+                </div>
+
+                <button type="submit" id="sendEventSubmitBtn" class="gold-btn">Send Event</button>
+            </form>
+        </div>
+
+        <div id="adminFeedback" class="feedback-box hidden" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- Safhet el Analytics -->
+    <section id="analyticsSection" class="tab-section hidden" aria-labelledby="analyticsHeading">
+        <div class="section-header">
+            <div>
+                <h2 id="analyticsHeading">System Analytics & Health</h2>
+                <p>Pipeline throughput and Kafka consumer metrics.</p>
+            </div>
+            <span id="healthBadge" class="health-badge" aria-live="polite">● HEALTH: MOCK / SIMULATED</span>
+        </div>
+
+        <div id="statsWarning" class="warning-banner" role="note">
+            Note: Viewing <strong>Mock Statistics</strong> from <code>mocks/stats.json</code>, not live backend metrics.
+        </div>
+
+        <div id="statsGrid" class="stats-grid" aria-live="polite"></div>
+    </section>
+
+    <!-- Modal tafaseel el match -->
+    <div id="matchModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="modalTitle">Match Details</h3>
+                <button type="button" id="closeModalBtn" class="close-btn" aria-label="Close match details">&times;</button>
+            </div>
+            <div id="modalBody" aria-live="polite"></div>
+        </div>
+    </div>
 </main>
 </body>
 </html>

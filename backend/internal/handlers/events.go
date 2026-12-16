@@ -135,6 +135,14 @@ func (h *EventHandler) prepare(
 		}
 
 		event.Seq = &seq
+	} else if observer, ok := h.sequence.(interface {
+		Observe(context.Context, int64, int64) error
+	}); ok {
+		// Reserve explicitly supplied numbers too: otherwise auto-allocation
+		// can collide with an event that has not reached the consumer yet.
+		if err := observer.Observe(ctx, event.MatchID, *event.Seq); err != nil {
+			return event, "SEQUENCE_UNAVAILABLE"
+		}
 	}
 
 	if event.TS == "" {
