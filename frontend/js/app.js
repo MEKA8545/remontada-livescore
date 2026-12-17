@@ -931,7 +931,11 @@ function renderStatsGrid(stats) {
         const card = createEl("div", "stat-card");
         const rawVal = stats ? stats[item.key] : undefined;
         // Msh bnektab 0 men 3andena law el metric mesh mawgooda
-        const displayVal = rawVal !== undefined && rawVal !== null ? String(rawVal) : "N/A";
+       const displayVal =
+    rawVal == null ? "N/A" :
+    item.key === "events_per_sec" ? Number(rawVal).toFixed(4) :
+    item.key === "uptime_sec" ? Math.floor(Number(rawVal)).toLocaleString() :
+    String(rawVal);
 
         card.append(
             createEl("div", "stat-value", displayVal),
