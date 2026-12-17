@@ -638,6 +638,12 @@ createMatchForm.addEventListener("submit", async (e) => {
         showAdminFeedback(["Validation Error: Both Home Team and Away Team are required."], true);
         return;
     }
+    const normalizedHome = homeTeam.replace(/\s+/g, " ").toLocaleLowerCase();
+    const normalizedAway = awayTeam.replace(/\s+/g, " ").toLocaleLowerCase();
+    if (normalizedHome === normalizedAway) {
+        showAdminFeedback(["Validation Error: Home Team and Away Team must be different."], true);
+        return;
+    }
     if (!rawStartTime) {
         showAdminFeedback(["Validation Error: Start Time (UTC) is required."], true);
         return;

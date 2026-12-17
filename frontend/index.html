@@ -80,10 +80,38 @@
                 <input type="number" id="matchIdInput" min="1" step="1" placeholder="e.g. 1001" required>
 
                 <label for="homeTeamInput">Home Team *</label>
-                <input type="text" id="homeTeamInput" maxlength="80" placeholder="e.g. Barcelona" required>
+                <input type="text" id="homeTeamInput" list="teamSuggestions" maxlength="80" placeholder="e.g. Barcelona" autocomplete="off" required>
 
                 <label for="awayTeamInput">Away Team *</label>
-                <input type="text" id="awayTeamInput" maxlength="80" placeholder="e.g. Real Madrid" required>
+                <input type="text" id="awayTeamInput" list="teamSuggestions" maxlength="80" placeholder="e.g. Real Madrid" autocomplete="off" required>
+                <small class="field-hint">Start typing to select a suggested team, or enter a custom name.</small>
+
+                <datalist id="teamSuggestions">
+                    <option value="Al Ahly"></option>
+                    <option value="Zamalek"></option>
+                    <option value="Pyramids FC"></option>
+                    <option value="Al Masry"></option>
+                    <option value="Ismaily SC"></option>
+                    <option value="Al Ittihad Alexandria"></option>
+                    <option value="Ceramica Cleopatra"></option>
+                    <option value="Barcelona"></option>
+                    <option value="Real Madrid"></option>
+                    <option value="Atletico Madrid"></option>
+                    <option value="Liverpool"></option>
+                    <option value="Manchester City"></option>
+                    <option value="Manchester United"></option>
+                    <option value="Arsenal"></option>
+                    <option value="Chelsea"></option>
+                    <option value="Tottenham Hotspur"></option>
+                    <option value="Bayern Munich"></option>
+                    <option value="Borussia Dortmund"></option>
+                    <option value="Paris Saint-Germain"></option>
+                    <option value="Inter Milan"></option>
+                    <option value="AC Milan"></option>
+                    <option value="Juventus"></option>
+                    <option value="Napoli"></option>
+                    <option value="Ajax"></option>
+                </datalist>
 
                 <label for="startTimeInput">Start Time (UTC) *</label>
                 <input type="datetime-local" id="startTimeInput" required>
