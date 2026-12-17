@@ -161,8 +161,8 @@ func TestIngestEventInvalidScore(t *testing.T) {
 
 	handler.IngestEvent(response, request)
 
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", response.Code)
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status 422, got %d", response.Code)
 	}
 }
 
@@ -326,9 +326,9 @@ func TestIngestEventRejectsNonPositiveSequence(t *testing.T) {
 
 			handler.IngestEvent(response, request)
 
-			if response.Code != http.StatusBadRequest {
+			if response.Code != http.StatusUnprocessableEntity {
 				t.Fatalf(
-					"expected status 400, got %d. Body: %s",
+					"expected status 422, got %d. Body: %s",
 					response.Code,
 					response.Body.String(),
 				)
@@ -363,8 +363,8 @@ func TestIngestEventRequiresPlayerForGoal(t *testing.T) {
 
 	handler.IngestEvent(response, request)
 
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", response.Code)
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status 422, got %d", response.Code)
 	}
 
 	if len(publisher.events) != 0 {
@@ -629,5 +629,127 @@ func TestIngestEventRequestBodyTooLarge(t *testing.T) {
 
 	if response.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected status 413, got %d", response.Code)
+	}
+}
+
+func TestIngestEventValidationContract(t *testing.T) {
+	valid := validEventJSON()
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "bad match id",
+			body:       strings.Replace(valid, `"match_id": 10`, `"match_id": 0`, 1),
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "VALIDATION_ERROR",
+		},
+		{
+			name:       "bad event type",
+			body:       strings.Replace(valid, `"type": "GOAL"`, `"type": "UNKNOWN"`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_EVENT",
+		},
+		{
+			name:       "bad score",
+			body:       strings.Replace(valid, `"score": "1-0"`, `"score": "wrong"`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_SCORE",
+		},
+		{
+			name:       "bad minute",
+			body:       strings.Replace(valid, `"minute": 25`, `"minute": 151`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_MINUTE",
+		},
+		{
+			name:       "bad team",
+			body:       strings.Replace(valid, `"team": "home"`, `"team": "neither"`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_TEAM",
+		},
+		{
+			name:       "bad sequence",
+			body:       strings.Replace(valid, `"player": "Player One"`, `"player": "Player One", "seq": 0`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_SEQ",
+		},
+		{
+			name:       "missing player",
+			body:       strings.Replace(valid, `"player": "Player One"`, `"player": "   "`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_EVENT",
+		},
+		{
+			name:       "bad timestamp",
+			body:       strings.Replace(valid, `"player": "Player One"`, `"player": "Player One", "ts": "yesterday"`, 1),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "INVALID_EVENT",
+		},
+		{
+			name:       "malformed json",
+			body:       `{"match_id":`,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "INVALID_JSON",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler, publisher := newTestHandler()
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/events", strings.NewReader(tt.body))
+			response := httptest.NewRecorder()
+			handler.IngestEvent(response, request)
+
+			if response.Code != tt.wantStatus {
+				t.Fatalf("expected HTTP %d, got %d; body: %s", tt.wantStatus, response.Code, response.Body.String())
+			}
+			var apiError struct {
+				Status string `json:"status"`
+				Code   string `json:"code"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &apiError); err != nil {
+				t.Fatal(err)
+			}
+			if apiError.Status != "error" || apiError.Code != tt.wantCode {
+				t.Fatalf("expected status=error code=%s, got %+v", tt.wantCode, apiError)
+			}
+			if len(publisher.events) != 0 {
+				t.Fatal("invalid event must not be published")
+			}
+		})
+	}
+}
+
+func TestIngestBatchUsesCanonicalSequenceErrorCode(t *testing.T) {
+	handler, publisher := newTestHandler()
+	body := `{
+		"events": [{
+			"match_id": 10,
+			"type": "GOAL",
+			"score": "1-0",
+			"minute": 25,
+			"seq": 0,
+			"team": "home",
+			"player": "Player One"
+		}]
+	}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/events/batch", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	handler.IngestBatch(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400 for all-rejected batch, got %d", response.Code)
+	}
+	var result models.BatchResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Accepted != 0 || result.Rejected != 1 || len(result.Errors) != 1 || result.Errors[0].Code != "INVALID_SEQ" {
+		t.Fatalf("expected one rejection with INVALID_SEQ, got %+v", result)
+	}
+	if len(publisher.events) != 0 {
+		t.Fatal("invalid batch entry must not be published")
 	}
 }

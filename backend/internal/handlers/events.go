@@ -45,7 +45,7 @@ var scorePattern = regexp.MustCompile(`^[0-9]{1,2}-[0-9]{1,2}$`)
 
 func validateEvent(event models.Event) string {
 	if event.MatchID <= 0 {
-		return "INVALID_MATCH_ID"
+		return "VALIDATION_ERROR"
 	}
 
 	if !scorePattern.MatchString(event.Score) {
@@ -62,7 +62,7 @@ func validateEvent(event models.Event) string {
 		models.FullTime,
 		models.ScoreUpdate:
 	default:
-		return "INVALID_EVENT_TYPE"
+		return "INVALID_EVENT"
 	}
 
 	if event.Minute != nil && (*event.Minute < 0 || *event.Minute > 150) {
@@ -70,7 +70,7 @@ func validateEvent(event models.Event) string {
 	}
 
 	if event.Seq != nil && *event.Seq <= 0 {
-		return "INVALID_SEQUENCE"
+		return "INVALID_SEQ"
 	}
 
 	switch event.Type {
@@ -81,13 +81,13 @@ func validateEvent(event models.Event) string {
 		}
 
 		if strings.TrimSpace(event.Player) == "" {
-			return "INVALID_PLAYER"
+			return "INVALID_EVENT"
 		}
 	}
 
 	if event.TS != "" {
 		if _, err := time.Parse(time.RFC3339Nano, event.TS); err != nil {
-			return "INVALID_TIMESTAMP"
+			return "INVALID_EVENT"
 		}
 	}
 
@@ -362,6 +362,14 @@ func writeEventError(w http.ResponseWriter, code string) {
 			http.StatusServiceUnavailable,
 			code,
 			"A required service is unavailable",
+		)
+
+	case "INVALID_EVENT", "INVALID_SCORE", "INVALID_MINUTE", "INVALID_TEAM", "INVALID_SEQ":
+		server.WriteError(
+			w,
+			http.StatusUnprocessableEntity,
+			code,
+			"Invalid event",
 		)
 
 	default:
